@@ -10,6 +10,34 @@ const {
 
 const { successMessage, errorMessage } = responseMessages;
 
+const generateAuthTokensAndSetCookies = async (res, payload) => {
+  const accessToken = await generateToken(
+    { subject: authConstants.ACCESS_TOKEN_SUBJECT, ...payload },
+    config.tokenSecret,
+    config.accessTokenExpirationTime,
+  );
+
+  const refreshToken = await generateToken(
+    { subject: authConstants.REFRESH_TOKEN_SUBJECT, ...payload },
+    config.tokenSecret,
+    config.refreshTokenExpirationTime,
+  );
+
+  const cookieOptions = { httpOnly: true, secure: false, Path: '/' };
+  res.cookie(authConstants.ACCESS_TOKEN_SUBJECT, accessToken, cookieOptions);
+  res.cookie(authConstants.REFRESH_TOKEN_SUBJECT, refreshToken, cookieOptions);
+};
+
+const fetchUserRoleIds = (userId) => {
+  const userRoles = authService.getUserRoleByUserId({ userId });
+
+  if (userRoles.length <= 0) {
+    throw new Error(errorMessage.ROLE_NOT_FOUND_ERROR);
+  }
+
+  return userRoles.map((role) => role.role_id);
+};
+
 const obtainAccessToken = async (req, res) => {
   /* 	
     #swagger.tags = ['Auth']
@@ -57,15 +85,9 @@ const obtainAccessToken = async (req, res) => {
 
     let roleIds;
 
-    // if the user is not a superuser get the role and its permission from the DB
     if (!toBoolean(user.is_superuser)) {
       try {
-        const roleData = getUsersRoleAndPermission({
-          userId: user.id,
-          res,
-        });
-
-        roleIds = roleData.roleIds;
+        roleIds = fetchUserRoleIds(user.id);
       } catch (err) {
         return res
           .status(401)
@@ -80,28 +102,7 @@ const obtainAccessToken = async (req, res) => {
       roleIds,
     };
 
-    // generate an access token
-    const accessToken = await generateToken(
-      { subject: authConstants.ACCESS_TOKEN_SUBJECT, ...payload },
-      config.tokenSecret,
-      config.accessTokenExpirationTime,
-    );
-
-    // generate a refresh token
-    const refreshToken = await generateToken(
-      { subject: authConstants.REFRESH_TOKEN_SUBJECT, ...payload },
-      config.tokenSecret,
-      config.refreshTokenExpirationTime,
-    );
-
-    // set the token in the cookie
-    let cookieOptions = { httpOnly: true, secure: false, Path: '/' };
-    res.cookie(authConstants.ACCESS_TOKEN_SUBJECT, accessToken, cookieOptions);
-    res.cookie(
-      authConstants.REFRESH_TOKEN_SUBJECT,
-      refreshToken,
-      cookieOptions,
-    );
+    await generateAuthTokensAndSetCookies(res, payload);
 
     res
       .status(201)
@@ -166,14 +167,9 @@ const refreshAccessToken = async (req, res) => {
     let roleIds;
     const user = users[0];
 
-    // if the user is not a superuser get the role and its permission from the DB
     if (!toBoolean(user.is_superuser)) {
       try {
-        const roleData = getUsersRoleAndPermission({
-          userId: user.id,
-        });
-
-        roleIds = roleData.roleIds;
+        roleIds = fetchUserRoleIds(user.id);
       } catch (err) {
         return res
           .status(401)
@@ -188,28 +184,7 @@ const refreshAccessToken = async (req, res) => {
       roleIds,
     };
 
-    // generate an access token
-    const accessToken = await generateToken(
-      { subject: authConstants.ACCESS_TOKEN_SUBJECT, ...newPayload },
-      config.tokenSecret,
-      config.accessTokenExpirationTime,
-    );
-
-    // generate a refresh token
-    const refreshToken = await generateToken(
-      { subject: authConstants.REFRESH_TOKEN_SUBJECT, ...newPayload },
-      config.tokenSecret,
-      config.refreshTokenExpirationTime,
-    );
-
-    // set the token in the cookie
-    let cookieOptions = { httpOnly: true, secure: false, Path: '/' };
-    res.cookie(authConstants.ACCESS_TOKEN_SUBJECT, accessToken, cookieOptions);
-    res.cookie(
-      authConstants.REFRESH_TOKEN_SUBJECT,
-      refreshToken,
-      cookieOptions,
-    );
+    await generateAuthTokensAndSetCookies(res, newPayload);
 
     res
       .status(200)
@@ -282,20 +257,7 @@ const removeRevokedRefreshTokens = () => {
   });
 };
 
-const getUsersRoleAndPermission = ({ userId }) => {
-  const userRoles = authService.getUserRoleByUserId({ userId });
 
-  if (userRoles.length <= 0) {
-    throw new Error(errorMessage.ROLE_NOT_FOUND_ERROR);
-  }
-
-  const roleIds = userRoles.map((role) => role.role_id);
-
-  // get the permission of the role
-  const permissions = authService.getPermissionByRoleIds({ roleIds });
-
-  return { userRoles, roleIds, permissions };
-};
 
 const isRefreshTokenRevoked = ({ refreshToken }) => {
   const tokens = authService.getRevokedRefreshToken({ refreshToken });

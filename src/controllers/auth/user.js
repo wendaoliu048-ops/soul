@@ -1,6 +1,5 @@
 const { rowService, authService } = require('../../services');
 const {
-  apiConstants,
   dbConstants,
   responseMessages,
   authConstants,
@@ -8,7 +7,7 @@ const {
 const config = require('../../config');
 const {
   hashPassword,
-  checkPasswordStrength,
+  isPasswordWeak,
   comparePasswords,
 } = require('../../utils');
 
@@ -17,6 +16,7 @@ const { USERS_TABLE, USERS_ROLES_TABLE, tableFields } = dbConstants;
 const { SALT_ROUNDS } = authConstants;
 
 const { successMessage, errorMessage, infoMessage } = responseMessages;
+
 
 const updateSuperuser = async (fields) => {
   const { id, password, is_superuser } = fields;
@@ -40,12 +40,7 @@ const updateSuperuser = async (fields) => {
 
     // if the password is sent from the CLI, update it
     if (password) {
-      // check if the password is weak
-      if (
-        [apiConstants.PASSWORD.TOO_WEAK, apiConstants.PASSWORD.WEAK].includes(
-          checkPasswordStrength(password),
-        )
-      ) {
+      if (isPasswordWeak(password)) {
         console.log(errorMessage.WEAK_PASSWORD_ERROR);
         process.exit(1);
       }
@@ -125,12 +120,7 @@ const registerUser = async (req, res) => {
     */
     }
 
-    // check if the password is weak
-    if (
-      [apiConstants.PASSWORD.TOO_WEAK, apiConstants.PASSWORD.WEAK].includes(
-        checkPasswordStrength(password),
-      )
-    ) {
+    if (isPasswordWeak(password)) {
       return res.status(400).send({
         message: errorMessage.WEAK_PASSWORD_ERROR,
       });
@@ -250,12 +240,7 @@ const changePassword = async (req, res) => {
     */
     }
 
-    // check if the new password is strong
-    if (
-      [apiConstants.PASSWORD.TOO_WEAK, apiConstants.PASSWORD.WEAK].includes(
-        checkPasswordStrength(newPassword),
-      )
-    ) {
+    if (isPasswordWeak(newPassword)) {
       return res.status(400).send({
         message: errorMessage.WEAK_PASSWORD_ERROR,
       });
@@ -335,12 +320,7 @@ const createInitialUser = async () => {
         process.exit(1);
       }
 
-      // check if the password is strong
-      if (
-        [apiConstants.PASSWORD.TOO_WEAK, apiConstants.PASSWORD.WEAK].includes(
-          checkPasswordStrength(password),
-        )
-      ) {
+      if (isPasswordWeak(password)) {
         console.error(errorMessage.WEAK_PASSWORD_ERROR);
         process.exit(1);
       }

@@ -19,6 +19,11 @@ const checkPasswordStrength = (password) => {
   return value;
 };
 
+const isPasswordWeak = (password) => {
+  const strength = checkPasswordStrength(password);
+  return ['Too weak', 'Weak'].includes(strength);
+};
+
 const generateToken = async (payload, secret, expiresIn) => {
   return jwt.sign(payload, secret, { expiresIn });
 };
@@ -71,6 +76,7 @@ module.exports = {
   hashPassword,
   comparePasswords,
   checkPasswordStrength,
+  isPasswordWeak,
   generateToken,
   decodeToken,
   toBoolean,
