@@ -3,15 +3,18 @@ const Joi = require('joi');
 const listTableRows = Joi.object({
   query: Joi.object({
     _page: Joi.number().integer().min(1).default(1),
-    _limit: Joi.number().integer().min(1).default(10),
+    _limit: Joi.number().integer().min(1).max(1000).default(10),
     _search: Joi.string(),
     _ordering: Joi.string().regex(/^[\w.-]+$/),
-    _schema: Joi.string(),
-    _extend: Joi.string(),
+    _schema: Joi.string().regex(/^[\w.,]+$/),
+    _extend: Joi.string().regex(/^[\w.,]+$/),
     _filters: Joi.string(),
   }).required(),
   params: Joi.object({
-    name: Joi.string(),
+    name: Joi.string()
+      .regex(/^[\w-]+$/)
+      .min(1)
+      .max(64),
   }).required(),
   body: Joi.object().required(),
   cookies: Joi.object({

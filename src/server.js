@@ -29,7 +29,7 @@ server.listen(port, () => {
 
   if (config.startWithStudio) {
     console.log(` > Studio at ${studioURL}`);
-    require('child_process').exec(`open ${studioURL}`);
+    require('child_process').execFile('open', [studioURL]);
   }
 });
 
