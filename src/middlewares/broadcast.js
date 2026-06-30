@@ -8,7 +8,14 @@ const broadcast = (req) => {
 
   if (subscribers) {
     subscribers.forEach(({ ws }) => {
-      ws.send(JSON.stringify(data));
+      try {
+        ws.send(JSON.stringify(data));
+      } catch (error) {
+        console.error(
+          `Failed to broadcast to subscriber for table ${tableName}:`,
+          error.message,
+        );
+      }
     });
   }
 };

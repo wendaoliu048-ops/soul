@@ -82,8 +82,8 @@ const hasAccess = async (req, res, next) => {
       next();
     }
   } catch (error) {
-    console.log(error);
-    res.status(401).send({ message: error.message });
+    console.error('Auth middleware error:', error.message);
+    res.status(401).send({ message: errorMessage.INVALID_ACCESS_TOKEN_ERROR });
   }
 };
 
