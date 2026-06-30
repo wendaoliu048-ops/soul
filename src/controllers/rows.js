@@ -1,6 +1,84 @@
 const db = require('../db/index');
 const { rowService } = require('../services');
 
+const getPrimaryKeyField = (tableName) => {
+  return db
+    .prepare(`PRAGMA table_info(${tableName})`)
+    .all()
+    .find((field) => field.pk === 1).name;
+};
+
+const buildSchemaString = (tableName, _schema) => {
+  if (_schema) {
+    return _schema
+      .split(',')
+      .map((field) => `${tableName}.${field}`)
+      .join(',');
+  }
+  return `${tableName}.*`;
+};
+
+const buildExtendClause = (tableName, _extend, existingJoins = {}) => {
+  let extendString = '';
+  let schemaAdditions = '';
+  const errors = [];
+
+  if (!_extend) return { extendString, schemaAdditions, errors };
+
+  const extendFields = _extend.split(',');
+  extendFields.forEach((extendedField) => {
+    try {
+      let foreignKey, joinedTableName, joinedTableFields;
+      if (existingJoins[extendedField]) {
+        foreignKey = existingJoins[extendedField].foreignKey;
+        joinedTableName = existingJoins[extendedField].joinedTableName;
+        joinedTableFields = existingJoins[extendedField].joinedTableFields;
+      } else {
+        const foreignKeyInfo = rowService.getForeignKeyInfo(
+          tableName,
+          extendedField,
+        );
+        foreignKey = foreignKeyInfo.foreignKey;
+        joinedTableName = foreignKeyInfo.joinedTableName;
+        joinedTableFields = foreignKeyInfo.joinedTableFields;
+        extendString += ` LEFT JOIN ${joinedTableName} ON ${joinedTableName}.${foreignKey.to} = ${tableName}.${extendedField}`;
+      }
+
+      const extendFieldsString =
+        'json_object( ' +
+        joinedTableFields
+          .map(
+            (joinedTableField) =>
+              `'${joinedTableField.name}', ${joinedTableName}.${joinedTableField.name}`,
+          )
+          .join(', ') +
+        ' ) as ' +
+        extendedField +
+        '_data';
+
+      schemaAdditions += (schemaAdditions ? ', ' : '') + extendFieldsString;
+    } catch (error) {
+      errors.push(error);
+    }
+  });
+
+  return { extendString, schemaAdditions, errors };
+};
+
+const parseExtendedRows = (data, _extend) => {
+  if (!_extend) return data;
+
+  const extendFields = _extend.split(',');
+  return data.map((row) => {
+    Object.keys(row).forEach((key) => {
+      if (extendFields.includes(key.replace('_data', ''))) {
+        row[key] = JSON.parse(row[key]);
+      }
+    });
+    return row;
+  });
+};
+
 const operators = {
   eq: '=',
   lt: '<',
@@ -192,102 +270,23 @@ const listTableRows = async (req, res, next) => {
     params += `_ordering=${_ordering}&`;
   }
 
-  // if _schema is provided, return only those fields
-  // e.g. ?_schema=name,age will return only name and age fields
-  // if _schema is not provided, return all fields
-  let schemaString = '';
+  let schemaString = buildSchemaString(tableName, _schema);
   if (_schema) {
-    const schemaFields = _schema.split(',');
-    schemaFields.forEach((field) => {
-      schemaString += `${tableName}.${field},`;
-    });
     params += `_schema=${_schema}&`;
-  } else {
-    schemaString = `${tableName}.*`;
   }
 
-  // remove trailing comma
-  schemaString = schemaString.replace(/,\s*$/, '');
-
-  // if _extend is provided, extend rows with related data using joins
-  // e.g. ?_extend=author_id will extend rows with author data
-  // e.g. ?_extend=author_id,book_id will extend rows with author and book data
-  // considering that author_id and book_id are foreign keys to authors and books tables
-
-  // e.g. original row is
-  // {
-  //   id: 1,
-  //   name: 'John',
-  //   author_id: 1,
-  //   book_id: 2
-  // }
-
-  // e.g. extended row is
-  // {
-  //   id: 1,
-  //   name: 'John',
-  //   author_id: 1,
-  //   author_id_data: {
-  //     name: 'John Doe'
-  //   },
-  //   book_id: 2
-  //   book_id_data: {
-  //     name: 'The Book'
-  //   }
-  // }
-
-  let foreignKeyError = { error: '', message: '' };
-
   if (_extend) {
-    const extendFields = _extend.split(',');
-    extendFields.forEach((extendedField) => {
-      try {
-        let foreignKey, joinedTableName, joinedTableFields;
-        if (joins[extendedField]) {
-          foreignKey = joins[extendedField].foreignKey;
-          joinedTableName = joins[extendedField].joinedTableName;
-          joinedTableFields = joins[extendedField].joinedTableFields;
-        } else {
-          const foreignKeyInfo = rowService.getForeignKeyInfo(
-            tableName,
-            extendedField,
-          );
-          foreignKey = foreignKeyInfo.foreignKey;
-          joinedTableName = foreignKeyInfo.joinedTableName;
-          joinedTableFields = foreignKeyInfo.joinedTableFields;
-          extendString += ` LEFT JOIN ${joinedTableName} ON ${joinedTableName}.${foreignKey.to} = ${tableName}.${extendedField}`;
-        }
-
-        // joined fields will be returned in a new object called {field}_data e.g. author_id_data
-        const extendFieldsString =
-          'json_object( ' +
-          joinedTableFields
-            .map(
-              (joinedTableField) =>
-                `'${joinedTableField.name}', ${joinedTableName}.${joinedTableField.name}`,
-            )
-            .join(', ') +
-          ' ) as ' +
-          extendedField +
-          '_data';
-
-        if (schemaString) {
-          schemaString += ', ';
-        }
-
-        schemaString += extendFieldsString;
-      } catch (error) {
-        foreignKeyError.error = error;
-        foreignKeyError.message = error.message;
-      }
-    });
-
+    const extendResult = buildExtendClause(tableName, _extend, joins);
+    extendString += extendResult.extendString;
+    if (extendResult.schemaAdditions) {
+      schemaString += (schemaString ? ', ' : '') + extendResult.schemaAdditions;
+    }
     params += `_extend=${_extend}&`;
 
-    if (foreignKeyError.error) {
+    if (extendResult.errors.length > 0) {
       return res.status(400).json({
-        message: foreignKeyError.message,
-        error: foreignKeyError.error,
+        message: extendResult.errors[0].message,
+        error: extendResult.errors[0],
       });
     }
   }
@@ -304,18 +303,7 @@ const listTableRows = async (req, res, next) => {
       whereStringValues,
     });
 
-    // parse json extended files
-    if (_extend) {
-      const extendFields = _extend.split(',');
-      data = data.map((row) => {
-        Object.keys(row).forEach((key) => {
-          if (extendFields.includes(key.replace('_data', ''))) {
-            row[key] = JSON.parse(row[key]);
-          }
-        });
-        return row;
-      });
-    }
+    data = parseExtendedRows(data, _extend);
 
     // get total number of rows
     const total = rowService.getCount({
@@ -466,12 +454,8 @@ const getRowInTableByPK = async (req, res, next) => {
   let lookupField = _lookup_field;
 
   if (!_lookup_field) {
-    // find the primary key of the table
     try {
-      lookupField = db
-        .prepare(`PRAGMA table_info(${tableName})`)
-        .all()
-        .find((field) => field.pk === 1).name;
+      lookupField = getPrimaryKeyField(tableName);
     } catch (error) {
       return res.status(400).json({
         message: error.message,
@@ -480,97 +464,21 @@ const getRowInTableByPK = async (req, res, next) => {
     }
   }
 
-  // if _schema is provided, return only those fields
-  // e.g. ?_schema=name,age will return only name and age fields
-  // if _schema is not provided, return all fields
-
-  let schemaString = '';
-  if (_schema) {
-    const schemaFields = _schema.split(',');
-    schemaFields.forEach((field) => {
-      schemaString += `${tableName}.${field},`;
-    });
-  } else {
-    schemaString = `${tableName}.*`;
-  }
-
-  // remove trailing comma
-  schemaString = schemaString.replace(/,\s*$/, '');
-
-  // if _extend is provided, extend rows with related data using joins
-  // e.g. ?_extend=author_id will extend rows with author data
-  // e.g. ?_extend=author_id,book_id will extend rows with author and book data
-  // considering that author_id and book_id are foreign keys to authors and books tables
-
-  // e.g. original row is
-  // {
-  //   id: 1,
-  //   name: 'John',
-  //   author_id: 1,
-  //   book_id: 2
-  // }
-
-  // e.g. extended row is
-  // {
-  //   id: 1,
-  //   name: 'John',
-  //   author_id: 1,
-  //   author_id_data: {
-  //     name: 'John Doe'
-  //   },
-  //   book_id: 2
-  //   book_id_data: {
-  //     name: 'The Book'
-  //   }
-  // }
+  let schemaString = buildSchemaString(tableName, _schema);
 
   let extendString = '';
   if (_extend) {
-    const extendFields = _extend.split(',');
-    extendFields.forEach((extendedField) => {
-      try {
-        const foreignKey = db
-          .prepare(`PRAGMA foreign_key_list(${tableName})`)
-          .all()
-          .find((fk) => fk.from === extendedField);
-
-        if (!foreignKey) {
-          throw new Error('Foreign key not found');
-        }
-
-        const { table: joinedTableName } = foreignKey;
-
-        const joinedTableFields = db
-          .prepare(`PRAGMA table_info(${joinedTableName})`)
-          .all();
-
-        extendString += ` LEFT JOIN ${joinedTableName} ON ${joinedTableName}.${foreignKey.to} = ${tableName}.${extendedField}`;
-
-        // joined fields will be returned in a new object called {field}_data e.g. author_id_data
-        const extendFieldsString =
-          'json_object( ' +
-          joinedTableFields
-            .map(
-              (joinedTableField) =>
-                `'${joinedTableField.name}', ${joinedTableName}.${joinedTableField.name}`,
-            )
-            .join(', ') +
-          ' ) as ' +
-          extendedField +
-          '_data';
-
-        if (schemaString) {
-          schemaString += ', ';
-        }
-
-        schemaString += extendFieldsString;
-      } catch (error) {
-        return res.status(400).json({
-          message: error.message,
-          error: error,
-        });
-      }
-    });
+    const extendResult = buildExtendClause(tableName, _extend);
+    extendString = extendResult.extendString;
+    if (extendResult.schemaAdditions) {
+      schemaString += (schemaString ? ', ' : '') + extendResult.schemaAdditions;
+    }
+    if (extendResult.errors.length > 0) {
+      return res.status(400).json({
+        message: extendResult.errors[0].message,
+        error: extendResult.errors[0],
+      });
+    }
   }
 
   try {
@@ -582,18 +490,7 @@ const getRowInTableByPK = async (req, res, next) => {
       pks,
     });
 
-    // parse json extended files
-    if (_extend) {
-      const extendFields = _extend.split(',');
-      data = data.map((row) => {
-        Object.keys(row).forEach((key) => {
-          if (extendFields.includes(key.replace('_data', ''))) {
-            row[key] = JSON.parse(row[key]);
-          }
-        });
-        return row;
-      });
-    }
+    data = parseExtendedRows(data, _extend);
 
     if (data.length === 0) {
       return res.status(404).json({
@@ -652,12 +549,8 @@ const updateRowInTableByPK = async (req, res, next) => {
   let lookupField = _lookup_field;
 
   if (!_lookup_field) {
-    // find the primary key of the table
     try {
-      lookupField = db
-        .prepare(`PRAGMA table_info(${tableName})`)
-        .all()
-        .find((field) => field.pk === 1).name;
+      lookupField = getPrimaryKeyField(tableName);
     } catch (error) {
       return res.status(400).json({
         message: error.message,
@@ -744,12 +637,8 @@ const deleteRowInTableByPK = async (req, res, next) => {
   let lookupField = _lookup_field;
 
   if (!_lookup_field) {
-    // find the primary key of the table
     try {
-      lookupField = db
-        .prepare(`PRAGMA table_info(${tableName})`)
-        .all()
-        .find((field) => field.pk === 1).name;
+      lookupField = getPrimaryKeyField(tableName);
     } catch (error) {
       return res.status(400).json({
         message: error.message,
