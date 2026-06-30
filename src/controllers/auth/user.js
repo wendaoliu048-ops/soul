@@ -72,9 +72,10 @@ const updateSuperuser = async (fields) => {
     });
 
     console.log(successMessage.USER_UPDATE_SUCCESS);
-    process.exit(1);
+    process.exit(0);
   } catch (error) {
-    console.log(error);
+    console.error('Failed to update superuser:', error.message);
+    process.exit(1);
   }
 };
 
@@ -194,7 +195,7 @@ const registerUser = async (req, res) => {
       }
     */
   } catch (error) {
-    console.log(error);
+    console.error('Registration failed:', error.message);
     res.status(500).send({ message: errorMessage.SERVER_ERROR });
   }
 };
@@ -383,7 +384,8 @@ const createInitialUser = async () => {
       console.log(infoMessage.INITIAL_USER_ALREADY_CREATED);
     }
   } catch (error) {
-    console.log(error);
+    console.error('Failed to create initial user:', error.message);
+    process.exit(1);
   }
 };
 

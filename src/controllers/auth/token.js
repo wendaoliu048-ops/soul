@@ -116,7 +116,7 @@ const obtainAccessToken = async (req, res) => {
       }
     */
   } catch (error) {
-    console.log(error);
+    console.error('Failed to obtain access token:', error.message);
     return res.status(500).json({
       message: errorMessage.SERVER_ERROR,
     });
@@ -277,9 +277,16 @@ const removeTokens = async (req, res) => {
 };
 
 const removeRevokedRefreshTokens = () => {
-  authService.deleteRevokedRefreshTokens({
-    lookupField: `WHERE expires_at < CURRENT_TIMESTAMP`,
-  });
+  try {
+    authService.deleteRevokedRefreshTokens({
+      lookupField: `WHERE expires_at < CURRENT_TIMESTAMP`,
+    });
+  } catch (error) {
+    console.error(
+      'Failed to remove revoked refresh tokens:',
+      error.message,
+    );
+  }
 };
 
 const getUsersRoleAndPermission = ({ userId }) => {

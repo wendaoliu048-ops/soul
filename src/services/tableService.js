@@ -72,17 +72,13 @@ module.exports = (db) => {
 
       const query = `CREATE TABLE ${tableName} (${schemaString})`;
 
-      try {
-        db.prepare(query).run();
+      db.prepare(query).run();
 
-        if (indicesString) {
-          db.prepare(indicesString).run();
-        }
-
-        db.prepare(`PRAGMA table_info(${tableName})`).all();
-      } catch (error) {
-        console.log(error);
+      if (indicesString) {
+        db.prepare(indicesString).run();
       }
+
+      db.prepare(`PRAGMA table_info(${tableName})`).all();
     },
 
     listTables(options = {}) {
@@ -109,17 +105,13 @@ module.exports = (db) => {
         query += ` ORDER BY $ordering`;
       }
 
-      try {
-        const tables = db.prepare(query).all({
-          searchQuery: `%${search}%`,
-          ordering: `${ordering?.replace('-', '')} ${
-            ordering?.startsWith('-') ? 'DESC' : 'ASC'
-          }`,
-        });
-        return tables;
-      } catch (error) {
-        console.log(error);
-      }
+      const tables = db.prepare(query).all({
+        searchQuery: `%${search}%`,
+        ordering: `${ordering?.replace('-', '')} ${
+          ordering?.startsWith('-') ? 'DESC' : 'ASC'
+        }`,
+      });
+      return tables;
     },
 
     checkTableExists(tableName) {
