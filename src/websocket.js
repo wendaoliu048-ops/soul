@@ -7,7 +7,7 @@ const wss = new WebSocketServer({ noServer: true });
 const websocketSubscribers = new Map();
 
 wss.on('connection', function (ws, request) {
-  const [_path, params] = request?.url?.split('?');
+  const [_path, params] = (request?.url || '').split('?');
 
   if (!_path.startsWith('/ws')) {
     ws.close();
@@ -17,15 +17,15 @@ wss.on('connection', function (ws, request) {
   const tableName = _path.replace('/ws/tables/', '').replace('/', '');
 
   // if table does not exists close the connection
-  const query = `SELECT name FROM sqlite_master WHERE type='table' AND name='${tableName}'`;
+  const query = `SELECT name FROM sqlite_master WHERE type='table' AND name=?`;
   try {
-    const table = db.prepare(query).get();
+    const table = db.prepare(query).get(tableName);
 
     if (!table) {
       ws.send(
         JSON.stringify({
           message: `Table ${tableName} does not exist`,
-        })
+        }),
       );
 
       ws.close();
@@ -35,7 +35,7 @@ wss.on('connection', function (ws, request) {
     ws.send(
       JSON.stringify({
         message: error.message,
-      })
+      }),
     );
     ws.close();
     return;

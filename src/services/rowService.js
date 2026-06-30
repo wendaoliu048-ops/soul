@@ -82,7 +82,8 @@ module.exports = (db) => {
       const placeholders = pks.map(() => '?').join(',');
       const query = `UPDATE ${data.tableName} SET ${data.fieldsString} WHERE ${data.lookupField} in (${placeholders})`;
       const statement = db.prepare(query);
-      const result = statement.run(...pks);
+      const updateValues = data.updateValues || [];
+      const result = statement.run(...updateValues, ...pks);
       return result;
     },
 

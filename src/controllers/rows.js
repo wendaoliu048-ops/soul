@@ -76,33 +76,40 @@ const listTableRows = async (req, res, next) => {
   // split the filters by comma(,) except when in an array
   const re = /,(?![^[]*?\])/;
   try {
-    filters = _filters.split(re).map((filter) => {
-      //NOTE: When using the _filter parameter, the values are split using the ":" sign, like this (_filters=Total__eq:1). However, if the user sends a date value, such as (_filters=InvoiceDate__eq:2010-01-08 00:00:00), there will be additional colon (":") signs present.
-      let [key, ...value] = filter.split(':');
-      if (value.length === 1) {
-        value = value[0];
-      } else {
-        value = value.map((element) => element).join(':');
-      }
+    if (_filters === '') {
+      filters = [];
+    } else {
+      filters = _filters.split(re).map((filter) => {
+        //NOTE: When using the _filter parameter, the values are split using the ":" sign, like this (_filters=Total__eq:1). However, if the user sends a date value, such as (_filters=InvoiceDate__eq:2010-01-08 00:00:00), there will be additional colon (":") signs present.
+        let [key, ...value] = filter.split(':');
+        if (value.length === 1) {
+          value = value[0];
+        } else {
+          value = value.map((element) => element).join(':');
+        }
 
-      let field = key.split('__')[0];
-      let fieldOperator = key.split('__')[1];
+        let field = key.split('__')[0];
+        if (!/^\w+$/.test(field)) {
+          throw new Error(`Invalid field name '${field}'.`);
+        }
+        let fieldOperator = key.split('__')[1];
 
-      if (!fieldOperator) {
-        fieldOperator = 'eq';
-      } else if (!operators[fieldOperator]) {
-        throw new Error(
-          `Invalid field operator '${fieldOperator}' for field '${field}'. You can only use the following operators after the '${field}' field: __lt, __gt, __lte, __gte, __eq, __neq.`,
-        );
-      }
+        if (!fieldOperator) {
+          fieldOperator = 'eq';
+        } else if (!operators[fieldOperator]) {
+          throw new Error(
+            `Invalid field operator '${fieldOperator}' for field '${field}'. You can only use the following operators after the '${field}' field: __lt, __gt, __lte, __gte, __eq, __neq.`,
+          );
+        }
 
-      let operator = operators[fieldOperator];
-      if (['null', 'notnull'].includes(fieldOperator)) {
-        value = null;
-      }
+        let operator = operators[fieldOperator];
+        if (['null', 'notnull'].includes(fieldOperator)) {
+          value = null;
+        }
 
-      return { field, operator, value };
-    });
+        return { field, operator, value };
+      });
+    }
   } catch (error) {
     return res.status(400).json({
       message: error.message,
@@ -120,11 +127,12 @@ const listTableRows = async (req, res, next) => {
         if (filter.value) {
           if (filter.value.startsWith('[') && filter.value.endsWith(']')) {
             const arrayValues = filter.value.slice(1, -1).split(',');
-            return `${tableName}.${filter.field} IN (${arrayValues
-              .map((val) => `'${val}'`)
-              .join(', ')})`;
+            const placeholders = arrayValues.map(() => '?').join(', ');
+            whereStringValues.push(...arrayValues);
+            return `${tableName}.${filter.field} IN (${placeholders})`;
           } else {
-            return `${tableName}.${filter.field} ${filter.operator} '${filter.value}'`;
+            whereStringValues.push(filter.value);
+            return `${tableName}.${filter.field} ${filter.operator} ?`;
           }
         } else {
           return `${tableName}.${filter.field} ${filter.operator}`;
@@ -148,7 +156,10 @@ const listTableRows = async (req, res, next) => {
       const fields = db.prepare(`PRAGMA table_info(${tableName})`).all();
       whereString += '(';
       whereString += fields
-        .map((field) => `${tableName}.${field.name} LIKE '%${_search}%'`)
+        .map((field) => {
+          whereStringValues.push(`%${_search}%`);
+          return `${tableName}.${field.name} LIKE ?`;
+        })
         .join(' OR ');
       whereString += ')';
       params += `_search=${_search}&`;
@@ -666,14 +677,11 @@ const updateRowInTableByPK = async (req, res, next) => {
     }
   }
 
-  // wrap text values in quotes
+  const updateValues = [];
   const fieldsString = Object.keys(fields)
     .map((key) => {
-      let value = fields[key];
-      if (typeof value === 'string') {
-        value = `'${value}'`;
-      }
-      return `'${key}' = ${value}`;
+      updateValues.push(fields[key]);
+      return `'${key}' = ?`;
     })
     .join(', ');
 
@@ -688,6 +696,7 @@ const updateRowInTableByPK = async (req, res, next) => {
     const data = rowService.update({
       tableName,
       fieldsString,
+      updateValues,
       lookupField,
       pks,
     });
